@@ -4,6 +4,24 @@
 
 [下载 RC8 单人预发布版](https://github.com/YU80Rice/UnboundID/releases/tag/26.12.24-RC8) · [English](#english) · [从源码构建](#build)
 
+## 地图自然刷新：不用输入指令
+
+同时加载中国南方和 Arid 时，两个模组可能把同一个数字分给了不同物品。**地图刷东西时，不能只看数字，还要看是谁在引用这个编号。**
+
+UnboundID 会在地图首次生成地面物品和后续补刷时，结合当前地图、生成表的来源和模组依赖关系，判断这个刷新点要生成哪件物品。例如，若两张地图各自的生成表引用了同一个编号，而来源信息足以区分它们，就能在中国南方刷出它引用的物品，在 Arid 刷出另一件。地图也可能引用其他资源包，所以并非一律选地图自己的物品。
+
+插件不会因为两个物品重号，就把它们都加到掉落表里。下面的 59878 是手动领取示例，不代表它会在地面自然刷新。
+
+## 冲突列表是每次输指令才检测的吗？
+
+**不是每次重扫。游戏加载资源后建索引，输入指令时查索引、生成提示。**
+
+- **加载资源时**，插件把物品按编号归类，保留各自的来源和唯一标识（GUID）。同一个编号下可以有多条记录。
+- **输入指令时**，插件先检查索引是否可用。索引有效就直接查这个编号，再根据当前地图和指令中的数量生成提示。例如，输入 `/give 59878/2`，推荐指令也会保留 `/2`。
+- **资源刷新后**，旧索引会被标记为需要更新。如果指令到来时索引还没建好或已失效，资源加载完成后，这次查询也可以触发重建。
+
+## 手动领取：同一个编号，自己选来源
+
 例如，中国南方的上衣和 Arid 的眼镜都用了 **59878**。在中国南方单人实测中，未安装时输入 `/give 59878/2` 得到两副眼镜。安装后，相同的指令先列出两个来源，不会擅自发放。按提示分别领取，上衣和眼镜就能同时放在背包里。
 
 ## 安装
@@ -12,7 +30,7 @@
 2. 从 Releases 下载 **UnboundID.zip**，不是 GitHub 自动生成的 Source code。解压到游戏根目录，确认只有一份 `BepInEx/plugins/UnboundID.dll`。
 3. 载入所需创意工坊内容。演示指令需要在单人地图启用作弊。插件不包含地图、游戏文件或加载器。
 
-## 遇到重号怎么选？
+## 指令速查
 
 | 输入 | 作用 |
 | --- | --- |
@@ -34,6 +52,10 @@ RC8 是单人预发布版。在中国南方单人游戏中验证了真实聊天�
 ## English
 
 UnboundID distinguishes Unturned Workshop items that share a numeric ID. This **single-player preview** was tested on the 中国南方 map. Multiplayer and dedicated servers are not validated for this release.
+
+**Natural spawns work without commands.** For initial ground loot and respawns, UnboundID uses the map, spawn table and mod dependencies to resolve shared IDs when the source is identifiable. Sharing an ID does not add either item to a loot table. The 59878 example demonstrates manual spawning.
+
+**Commands query an index, not the entire Workshop.** Once assets load, the plugin groups items by ID while retaining their sources and GUIDs. Each command checks the index and formats suggestions for the current request. An asset refresh marks the index stale. A query can trigger a rebuild if the index is missing or stale and loading has finished.
 
 Back up saves, install BepInEx 5, then extract **UnboundID.zip** into the game folder. Enable cheats in single-player to use commands. Try `/give 59878`: if the ID is ambiguous, follow the suggested commands instead of guessing a source. Use `/id` for the local source list or `/id 59878` to inspect candidates. Source numbers vary by installation. Chat messages are in Chinese.
 
