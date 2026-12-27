@@ -60,7 +60,7 @@ namespace UnboundID.Commands
                 string normalized = Rc8Input.NormalizeFullWidth(argument);
                 if (normalized.IndexOf('/') >= 0 || normalized.IndexOf('@') >= 0 || normalized.IndexOf(' ') >= 0 || normalized.IndexOf('\t') >= 0)
                 {
-                    Rc8RuntimeSupport.ReportError(executorID, "用法：/id 或 /id <物品编号>；本次未发放。", null);
+                    Rc8RuntimeSupport.ReportError(executorID, "用法：/id 或 /id <物品编号>", null);
                     return;
                 }
                 for (int index = 0; index < normalized.Length; index++)
@@ -68,14 +68,14 @@ namespace UnboundID.Commands
                     char ch = normalized[index];
                     if (ch < '0' || ch > '9')
                     {
-                        Rc8RuntimeSupport.ReportError(executorID, "用法：/id 或 /id <物品编号>；本次未发放。", null);
+                        Rc8RuntimeSupport.ReportError(executorID, "用法：/id 或 /id <物品编号>", null);
                         return;
                     }
                 }
                 ushort id;
                 if (!ushort.TryParse(normalized, NumberStyles.None, CultureInfo.InvariantCulture, out id))
                 {
-                    Rc8RuntimeSupport.ReportError(executorID, "用法：/id 或 /id <物品编号>；本次未发放。", null);
+                    Rc8RuntimeSupport.ReportError(executorID, "用法：/id 或 /id <物品编号>", null);
                     return;
                 }
 
@@ -100,7 +100,7 @@ namespace UnboundID.Commands
             catch (Exception exception)
             {
                 UnboundIDPlugin.SafeLogWarning("id command failed: " + exception.Message);
-                Rc8RuntimeSupport.ReportError(executorID, "查询失败，请稍后重试；本次未发放。", null);
+                Rc8RuntimeSupport.ReportError(executorID, "查询失败，请稍后重试", null);
             }
         }
     }

@@ -79,7 +79,7 @@ namespace UnboundID.Patches
                         Rc8RuntimeSupport.ReportReadyFailure(executorID);
                         return false;
                     }
-                    Rc8RuntimeSupport.ReportError(executorID, (parsed.ErrorMessage ?? "来源选择器格式无效") + "；本次未发放。", null);
+                    Rc8RuntimeSupport.ReportError(executorID, parsed.ErrorMessage ?? "来源选择器格式无效", null);
                     return false;
                 }
 
@@ -110,7 +110,7 @@ namespace UnboundID.Patches
                 {
                     if (!Rc8RuntimeSupport.TryResolveTarget(give.TargetToken, out target) || target == null)
                     {
-                        Rc8RuntimeSupport.ReportError(executorID, "目标玩家不可用；本次未发放。", null);
+                        Rc8RuntimeSupport.ReportError(executorID, "目标玩家不可用", null);
                         return false;
                     }
                     targetSteamId64 = Rc8RuntimeSupport.SteamId64Of(target);
@@ -141,25 +141,79 @@ namespace UnboundID.Patches
 
                 if (give.IsBareNumeric)
                 {
+                    // RC9: pure decision table controls ASCII PassThrough vs fullwidth-normalized own
+                    // numeric handling. Keep the literal count checks for the existing glue contract.
+                    IdentityRecord uniqueRecord = null;
+                    bool uniqueCandidateAvailable = false;
+                    string uniqueUnavailableReason = null;
                     if (all.Count == 0)
                     {
-                        return true;
+                        uniqueRecord = null;
                     }
                     if (all.Count == 1)
                     {
-                        // Finding 5: a single identity (available or unavailable) keeps vanilla behavior;
-                        // no RC8 conflict prompt and no zero-give from the extension path.
+                        uniqueRecord = FirstNonNullRecord(records);
+                        uniqueCandidateAvailable = CheckUniqueBareCandidate(uniqueRecord, give, snapshot, out uniqueUnavailableReason);
+                    }
+
+                    Rc8OwnNumericDecision decision = Rc8Input.DecideOwnNumericGive(
+                        give.RequiresOwnNumericGive,
+                        all.Count,
+                        uniqueCandidateAvailable,
+                        targetPlayerAvailable,
+                        storeUnhealthy);
+                    if (decision == Rc8OwnNumericDecision.PassThrough)
+                    {
+                        // ASCII bare 0/1 keeps vanilla behavior; no RC8 message and no zero-give.
                         return true;
                     }
-                    Rc8RenderedMessage conflict = Rc8ChatRenderer.RenderGiveCandidates(
-                        all,
-                        give.ItemId,
-                        give.TargetMode,
-                        targetSteamId64,
-                        give.HasQuantity,
-                        give.Quantity,
-                        Rc8RuntimeSupport.IsPlayerExecutor(executorID));
-                    Rc8RuntimeSupport.SendRendered(conflict, executorID, Rc8RuntimeSupport.IsPlayerExecutor(executorID));
+                    if (decision == Rc8OwnNumericDecision.SilentZero)
+                    {
+                        // Fullwidth-normalized bare with 0 candidates: silent zero (no RC8 message,
+                        // never falls back to vanilla for the fullwidth raw parameter).
+                        return false;
+                    }
+                    if (decision == Rc8OwnNumericDecision.ConflictPrompt)
+                    {
+                        Rc8RenderedMessage conflict = Rc8ChatRenderer.RenderGiveCandidates(
+                            all,
+                            give.ItemId,
+                            give.TargetMode,
+                            targetSteamId64,
+                            give.HasQuantity,
+                            give.Quantity,
+                            Rc8RuntimeSupport.IsPlayerExecutor(executorID));
+                        Rc8RuntimeSupport.SendRendered(conflict, executorID, Rc8RuntimeSupport.IsPlayerExecutor(executorID));
+                        return false;
+                    }
+                    if (decision == Rc8OwnNumericDecision.Error)
+                    {
+                        string errorReason;
+                        if (!targetPlayerAvailable) errorReason = "目标玩家不可用";
+                        else errorReason = string.IsNullOrEmpty(uniqueUnavailableReason) ? "无法确定精确身份" : uniqueUnavailableReason;
+                        Rc8RuntimeSupport.ReportError(executorID, "无法发放：" + errorReason, null);
+                        return false;
+                    }
+
+                    // OwnUniqueExact: in-plugin exact give; never falls back to default winner/raw ID/vanilla.
+                    if (uniqueRecord == null)
+                    {
+                        Rc8RuntimeSupport.ReportError(executorID, "无法发放：无法确定精确身份", null);
+                        return false;
+                    }
+                    string uniqueGiveError;
+                    bool uniquePartial;
+                    if (!Rc8ExactGiveExecutor.TryGive(__instance, target, uniqueRecord, give, snapshot, storeHealthy && !storeCorrupted, false, out uniqueGiveError, out uniquePartial))
+                    {
+                        if (uniquePartial)
+                        {
+                            Rc8RuntimeSupport.SendSimple(executorID, "[无界ID] " + (string.IsNullOrEmpty(uniqueGiveError) ? "可能已部分发放，请检查背包；不会自动重试。" : uniqueGiveError));
+                        }
+                        else
+                        {
+                            Rc8RuntimeSupport.ReportError(executorID, uniqueGiveError ?? "无法精确发放", null);
+                        }
+                    }
                     return false;
                 }
 
@@ -170,7 +224,7 @@ namespace UnboundID.Patches
 
                 if (storeUnhealthy)
                 {
-                    Rc8RuntimeSupport.ReportError(executorID, "来源编号未就绪或存储损坏，请管理员修复；本次未发放。", null);
+                    Rc8RuntimeSupport.ReportError(executorID, "来源编号未就绪或存储损坏，请管理员修复", null);
                     return false;
                 }
 
@@ -196,11 +250,11 @@ namespace UnboundID.Patches
                     {
                         if (ambiguous)
                         {
-                            Rc8RuntimeSupport.ReportError(executorID, "来源简称或编号存在歧义，请使用更明确的来源；本次未发放。", all);
+                            Rc8RuntimeSupport.ReportError(executorID, "来源简称或编号存在歧义，请使用更明确的来源", all);
                         }
                         else
                         {
-                            Rc8RuntimeSupport.ReportError(executorID, "未找到来源 " + Rc8ChatRenderer.SanitizeForInline(give.SourceToken, 24) + "；本次未发放。", all);
+                            Rc8RuntimeSupport.ReportError(executorID, "未找到来源 " + Rc8ChatRenderer.SanitizeForInline(give.SourceToken, 24), all);
                         }
                         return false;
                     }
@@ -219,7 +273,7 @@ namespace UnboundID.Patches
 
                 if (matchedRecords.Count == 0)
                 {
-                    Rc8RuntimeSupport.ReportError(executorID, "编号 " + give.ItemId.ToString(CultureInfo.InvariantCulture) + " 在该来源没有物品；本次未发放。", all);
+                    Rc8RuntimeSupport.ReportError(executorID, "编号 " + give.ItemId.ToString(CultureInfo.InvariantCulture) + " 在该来源没有物品", all);
                     return false;
                 }
 
@@ -237,14 +291,14 @@ namespace UnboundID.Patches
 
                 if (filtered.Count > 1 && !give.HasOrdinal)
                 {
-                    Rc8RuntimeSupport.ReportError(executorID, "同源存在多个身份，请使用 @来源号.序号 或逐条完整指令；本次未发放。", all);
+                    Rc8RuntimeSupport.ReportError(executorID, "同源存在多个身份，请使用 @来源号.序号 或逐条完整指令", all);
                     return false;
                 }
 
                 int chosenOrdinal = give.HasOrdinal ? give.SourceOrdinal : 1;
                 if (give.HasOrdinal && (chosenOrdinal <= 0 || chosenOrdinal > matchedRecords.Count))
                 {
-                    Rc8RuntimeSupport.ReportError(executorID, "来源序号无效或超出范围；本次未发放。", all);
+                    Rc8RuntimeSupport.ReportError(executorID, "来源序号无效或超出范围", all);
                     return false;
                 }
                 if (!give.HasOrdinal && matchedRecords.Count == 1)
@@ -253,7 +307,7 @@ namespace UnboundID.Patches
                 }
                 if (give.HasOrdinal && matchedRecords.Count == 1 && chosenOrdinal != 1)
                 {
-                    Rc8RuntimeSupport.ReportError(executorID, "来源序号无效或超出范围；本次未发放。", all);
+                    Rc8RuntimeSupport.ReportError(executorID, "来源序号无效或超出范围", all);
                     return false;
                 }
 
@@ -271,26 +325,26 @@ namespace UnboundID.Patches
                 }
                 if (chosenView == null)
                 {
-                    Rc8RuntimeSupport.ReportError(executorID, "无法确定精确身份；本次未发放。", all);
+                    Rc8RuntimeSupport.ReportError(executorID, "无法确定精确身份", all);
                     return false;
                 }
                 if (!chosenView.IsGiveable)
                 {
                     string reason = string.IsNullOrEmpty(chosenView.UnavailableReason) ? "不可得" : chosenView.UnavailableReason;
-                    Rc8RuntimeSupport.ReportError(executorID, "无法发放：" + reason + "；本次未发放。", all);
+                    Rc8RuntimeSupport.ReportError(executorID, "无法发放：" + reason, all);
                     return false;
                 }
                 string giveError;
                 bool partial;
-                if (!Rc8ExactGiveExecutor.TryGive(__instance, target, chosenRecord, give, snapshot, storeHealthy && !storeCorrupted, out giveError, out partial))
+                if (!Rc8ExactGiveExecutor.TryGive(__instance, target, chosenRecord, give, snapshot, storeHealthy && !storeCorrupted, true, out giveError, out partial))
                 {
                     if (partial)
                     {
-                        Rc8RuntimeSupport.SendSimple(executorID, "[无界ID] " + (giveError ?? "发放可能已部分完成，请检查背包；不会自动重试。"));
+                        Rc8RuntimeSupport.SendSimple(executorID, "[无界ID] " + (string.IsNullOrEmpty(giveError) ? "可能已部分发放，请检查背包；不会自动重试。" : giveError));
                     }
                     else
                     {
-                        Rc8RuntimeSupport.ReportError(executorID, giveError ?? "无法精确发放；本次未发放。", null);
+                        Rc8RuntimeSupport.ReportError(executorID, giveError ?? "无法精确发放", null);
                     }
                 }
                 return false;
@@ -298,9 +352,65 @@ namespace UnboundID.Patches
             catch (Exception exception)
             {
                 try { UnboundIDPlugin.SafeLogWarning("RC8 give handling failed: " + exception.Message); } catch (Exception) { }
-                try { Rc8RuntimeSupport.ReportError(executorID, "处理指令失败；本次未发放。", null); } catch (Exception) { }
+                try { Rc8RuntimeSupport.ReportError(executorID, "处理指令失败", null); } catch (Exception) { }
                 return false;
             }
+        }
+
+        private static IdentityRecord FirstNonNullRecord(List<IdentityRecord> records)
+        {
+            if (records == null) return null;
+            for (int index = 0; index < records.Count; index++)
+            {
+                if (records[index] != null) return records[index];
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Lightweight unique-bare availability check used only for the pure decision table:
+        /// record/asset must be live, the right type/id, and not Pro. Store/source-number health is
+        /// deliberately ignored (unique fullwidth bare does not require the source registry).
+        /// </summary>
+        private static bool CheckUniqueBareCandidate(IdentityRecord record, Rc8ParsedGive give, Rc8ReadySnapshot snapshot, out string reason)
+        {
+            reason = null;
+            if (record == null)
+            {
+                reason = "无法确定精确身份";
+                return false;
+            }
+            if (record.Type != EAssetType.ITEM || record.Id != give.ItemId)
+            {
+                reason = "精确身份不匹配";
+                return false;
+            }
+            try
+            {
+                Asset asset;
+                if (snapshot == null || snapshot.Live == null || !snapshot.Live.TryGetAsset(record, out asset) || !(asset is ItemAsset))
+                {
+                    reason = "资产缺失";
+                    return false;
+                }
+                ItemAsset item = (ItemAsset)asset;
+                if (item.isPro)
+                {
+                    reason = "Pro 物品不可发放";
+                    return false;
+                }
+                if (item.id != give.ItemId)
+                {
+                    reason = "精确资产编号不匹配";
+                    return false;
+                }
+            }
+            catch (Exception)
+            {
+                reason = "无法读取精确资产";
+                return false;
+            }
+            return true;
         }
 
         internal static bool TryExactGive(
@@ -310,6 +420,7 @@ namespace UnboundID.Patches
             Rc8ParsedGive parsed,
             Rc8ReadySnapshot snapshot,
             bool storeHealthy,
+            bool requireSourceNumberStore,
             out string error,
             out bool partialPossible)
         {
@@ -317,29 +428,29 @@ namespace UnboundID.Patches
             partialPossible = false;
             if (instance == null || record == null || parsed == null || snapshot == null || snapshot.Live == null || snapshot.Index == null)
             {
-                error = "无法精确发放：上下文不完整；本次未发放。";
+                error = "无法精确发放：上下文不完整";
                 return false;
             }
             if (snapshot.Readiness == null || !snapshot.Readiness.Ready)
             {
-                error = "物品索引尚未就绪，请稍后重试；本次未发放。";
+                error = Rc8RuntimeSupport.ReadyFailureText;
                 return false;
             }
             // Store liveness was judged under Rc8SourceRuntime.SyncRoot by the caller; this method
             // must never touch the live SourceNumberStore after the lock has been released.
-            if (!storeHealthy)
+            if (requireSourceNumberStore && !storeHealthy)
             {
-                error = "来源编号未就绪或存储损坏；本次未发放。";
+                error = "来源编号未就绪或存储损坏";
                 return false;
             }
             if (target == null || target.player == null)
             {
-                error = "目标玩家不可用；本次未发放。";
+                error = "目标玩家不可用";
                 return false;
             }
             if (record.Type != EAssetType.ITEM || record.Id != parsed.ItemId)
             {
-                error = "精确身份不匹配；本次未发放。";
+                error = "精确身份不匹配";
                 return false;
             }
 
@@ -349,31 +460,31 @@ namespace UnboundID.Patches
             {
                 if (!snapshot.Live.TryGetAsset(record, out asset) || !(asset is ItemAsset))
                 {
-                    error = "资产缺失；本次未发放。";
+                    error = "资产缺失";
                     return false;
                 }
                 exact = (ItemAsset)asset;
             }
             catch (Exception)
             {
-                error = "无法读取精确资产；本次未发放。";
+                error = "无法读取精确资产";
                 return false;
             }
 
             if (exact.isPro)
             {
-                error = "无法发放：Pro 物品不可发放；本次未发放。";
+                error = "无法发放：Pro 物品不可发放";
                 return false;
             }
             if (exact.id != parsed.ItemId)
             {
-                error = "精确资产编号不匹配；本次未发放。";
+                error = "精确资产编号不匹配";
                 return false;
             }
             MethodInfo method = ResolveGiveAsset();
             if (method == null)
             {
-                error = "精确发放方法不可用；本次未发放。";
+                error = "精确发放方法不可用";
                 return false;
             }
 
@@ -383,14 +494,14 @@ namespace UnboundID.Patches
                 frameState = GenEntryScope.OpenFromAsset(exact, GenEntryScope.SiteGiveAsset);
                 if (!frameState)
                 {
-                    error = "无法打开精确生成帧；本次未发放。";
+                    error = "无法打开精确生成帧";
                     return false;
                 }
 
                 Asset resolved = Assets.find(EAssetType.ITEM, exact.id);
                 if (!ReferenceEquals(resolved, exact))
                 {
-                    error = "无法确认精确资产；本次未发放。";
+                    error = "无法确认精确资产";
                     return false;
                 }
 
@@ -404,7 +515,7 @@ namespace UnboundID.Patches
                     // The method may have already mutated the inventory. Never retry and never let the
                     // vanilla path run a second time; report the partial-grant possibility.
                     partialPossible = true;
-                    error = "发放可能已部分完成，请检查背包；不会自动重试。";
+                    error = "可能已部分发放，请检查背包；不会自动重试。";
                     return false;
                 }
             }
@@ -416,6 +527,19 @@ namespace UnboundID.Patches
                     catch (Exception exception) { UnboundIDPlugin.SafeLogWarning("RC8 exact frame close failed: " + exception.Message); }
                 }
             }
+        }
+
+        internal static bool TryExactGive(
+            CommandGive instance,
+            SteamPlayer target,
+            IdentityRecord record,
+            Rc8ParsedGive parsed,
+            Rc8ReadySnapshot snapshot,
+            bool storeHealthy,
+            out string error,
+            out bool partialPossible)
+        {
+            return TryExactGive(instance, target, record, parsed, snapshot, storeHealthy, true, out error, out partialPossible);
         }
 
         internal static MethodInfo ResolveGiveAsset()
@@ -455,10 +579,40 @@ namespace UnboundID.Patches
             Rc8ParsedGive parsed,
             Rc8ReadySnapshot snapshot,
             bool storeHealthy,
+            bool requireSourceNumberStore,
             out string error,
             out bool partialPossible)
         {
-            return CommandGiveRc8Patch.TryExactGive(instance, target, record, parsed, snapshot, storeHealthy, out error, out partialPossible);
+            return CommandGiveRc8Patch.TryExactGive(instance, target, record, parsed, snapshot, storeHealthy, requireSourceNumberStore, out error, out partialPossible);
+        }
+
+        internal static bool TryGive(
+            CommandGive instance,
+            SteamPlayer target,
+            IdentityRecord record,
+            Rc8ParsedGive parsed,
+            Rc8ReadySnapshot snapshot,
+            bool storeHealthy,
+            bool requireSourceNumberStore,
+            out string error,
+            out bool partialPossible)
+        {
+            return CommandGiveRc8Patch.TryExactGive(instance, target, record, parsed, snapshot, storeHealthy, requireSourceNumberStore, out error, out partialPossible);
+        }
+
+        // Compatibility overloads: old callers default to requiring a healthy source-number store;
+        // the unique fullwidth bare path must call the explicit false overload above.
+        internal static bool TryExactGive(
+            CommandGive instance,
+            SteamPlayer target,
+            IdentityRecord record,
+            Rc8ParsedGive parsed,
+            Rc8ReadySnapshot snapshot,
+            bool storeHealthy,
+            out string error,
+            out bool partialPossible)
+        {
+            return CommandGiveRc8Patch.TryExactGive(instance, target, record, parsed, snapshot, storeHealthy, true, out error, out partialPossible);
         }
 
         internal static bool TryGive(
@@ -471,7 +625,7 @@ namespace UnboundID.Patches
             out string error,
             out bool partialPossible)
         {
-            return CommandGiveRc8Patch.TryExactGive(instance, target, record, parsed, snapshot, storeHealthy, out error, out partialPossible);
+            return CommandGiveRc8Patch.TryExactGive(instance, target, record, parsed, snapshot, storeHealthy, true, out error, out partialPossible);
         }
     }
 

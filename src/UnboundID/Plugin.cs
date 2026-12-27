@@ -216,6 +216,21 @@ namespace UnboundID
                     new PatchSpec(typeof(Patches.GenZombieManagerDropLootPatch), "ZombieManager.dropLoot [E]"),
                     new PatchSpec(typeof(Patches.GenAnimalManagerDropLootPatch), "AnimalManager.dropLoot [E]"),
                     new PatchSpec(typeof(Patches.GenPlayerCraftHandlePatch), "PlayerCrafting.HandleCraftRequestInternal [E]"),
+                    new PatchSpec(typeof(Patches.ResolveVendorRefPatch), "DialogueResponse.FindVendorAsset"),
+                    new PatchSpec(typeof(Patches.ResolveQuestRefPatch), "DialogueResponse.FindQuestAsset"),
+                    new PatchSpec(typeof(Patches.NPCQuestConditionSourcePatch), "NPCQuestCondition.GetQuestAsset"),
+                    new PatchSpec(typeof(Patches.NPCQuestRewardSourcePatch), "NPCQuestReward.GetQuestAsset"),
+                    new PatchSpec(typeof(Patches.ResolveDialogueRefPatch), "DialogueResponse.FindDialogueAsset"),
+                    new PatchSpec(typeof(Patches.ResolvePrevDialogueRefPatch), "DialogueMessage.FindPrevDialogueAsset"),
+                    new PatchSpec(typeof(Patches.VendorBuyingSourcePatch), "VendorBuying.FindItemAsset"),
+                    new PatchSpec(typeof(Patches.VendorSellingItemSourcePatch), "VendorSellingItem.FindItemAsset"),
+                    new PatchSpec(typeof(Patches.SleekVendorSourcePatch), "SleekVendor.ctor"),
+                    new PatchSpec(typeof(Patches.NPCItemRewardSourcePatch), "NPCItemReward.GetItemAsset"),
+                    new PatchSpec(typeof(Patches.BlueprintSourcePatch), "Blueprint.FindItemAsset"),
+                    new PatchSpec(typeof(Patches.BlueprintInputRefPatch), "BlueprintSupply.ItemRef"),
+                    new PatchSpec(typeof(Patches.BlueprintMatchPatch), "Blueprint.IsItem"),
+                    new PatchSpec(typeof(Patches.NPCItemConditionSourcePatch), "NPCItemCondition.GetItemAsset"),
+                    new PatchSpec(typeof(Patches.NPCRandomItemRewardSourcePatch), "NPCRandomItemReward.FindSpawnAsset"),
                     new PatchSpec(typeof(Patches.GenVendorSellingItemBuyPatch), "VendorSellingItem.buy [E]"),
                     new PatchSpec(typeof(Patches.GenCommandGiveAssetPatch), "CommandGive.GiveAsset [E]"),
                     new PatchSpec(typeof(Patches.GenCommandGiveItemPatch), "CommandGive.giveItem [E]"),
@@ -269,6 +284,7 @@ namespace UnboundID
                     // Lifecycle extras around the gate (not part of the all-or-nothing ring): the per-connection
                     // negotiation state has to die with the connection, and the client has to have a table
                     // before it announces one.
+                    new PatchSpec(typeof(Patches.WorkshopSessionScopePatch), "Assets.ApplyServerAssetMapping (client scope)"),
                     new PatchSpec(typeof(Patches.HandshakeDisconnectResetPatch), "Provider.disconnect (reset) [G]"),
                     new PatchSpec(typeof(Patches.HandshakeClientPreConnectIndexPatch), "Provider.onLevelLoaded (pre-connect index) [G]"),
 

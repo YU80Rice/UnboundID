@@ -627,6 +627,22 @@ namespace UnboundID.Patches
                 UnboundIDPlugin.SafeLogWarning("gen npc reward reference read failed - " + exception.Message);
             }
 
+            // The declaring quest/dialogue is authoritative for numeric references.
+            IdentityIndex index;
+            LiveAssetSnapshot live;
+            string source;
+            if (referenceGuid == Guid.Empty && legacyId != 0
+                && RuntimeIndexRegistry.TryGetSnapshot(out index, out live)
+                && live != null && live.TryGetDialogueSource(reward, out source))
+            {
+                var choice = ContextResolver.Resolve(index, legacyType, legacyId, new ResolveContext
+                {
+                    CallerSourceKey = source,
+                    Dependencies = AssetsQueryInterceptor.DefaultDependencyProvider
+                });
+                if (choice.IsConfirmed && choice.Resolved != null)
+                    return OpenFromReferencer(choice.Resolved.SourceKey, choice.Resolved, siteLabel);
+            }
             return OpenFromAssetReference(referenceGuid, legacyId, legacyType, siteLabel);
         }
 
@@ -811,19 +827,18 @@ namespace UnboundID.Patches
 
             if (targetGuid != Guid.Empty)
             {
-                try
+                // A shop may deliberately sell another pack's asset. The game resolves the GUID
+                // first, then constructs an Item by number. Keep that identity through both calls.
+                System.Collections.Generic.IReadOnlyList<IdentityRecord> targets;
+                if (liveAssets != null && liveAssets.TryGetRecordsByGuid(targetGuid, out targets)
+                    && targets.Count == 1 && targets[0].Type == EAssetType.ITEM)
                 {
-                    System.Collections.Generic.List<IdentityRecord> byGuid =
-                        index.FindByGuid(targetGuid, string.IsNullOrEmpty(sourceKey) ? null : sourceKey, EAssetType.ITEM, 8);
-                    if (byGuid != null && byGuid.Count == 1 && byGuid[0] != null)
-                    {
-                        return byGuid[0];
-                    }
+                    sourceKey = targets[0].SourceKey;
+                    return targets[0];
                 }
-                catch (Exception exception)
-                {
-                    UnboundIDPlugin.SafeLogWarning("gen vendor guid lookup failed - " + exception.Message);
-                }
+                // Missing or ambiguous explicit references must not silently select a local namesake.
+                sourceKey = null;
+                return null;
             }
 
             if (targetLegacyId == 0 || string.IsNullOrEmpty(sourceKey))

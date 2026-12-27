@@ -18,6 +18,15 @@ namespace UnboundID.Commands
         Error = 3
     }
 
+    internal enum Rc8OwnNumericDecision
+    {
+        PassThrough = 0,
+        OwnUniqueExact = 1,
+        ConflictPrompt = 2,
+        SilentZero = 3,
+        Error = 4
+    }
+
     internal sealed class Rc8ParsedGive
     {
         public ushort ItemId;
@@ -36,6 +45,7 @@ namespace UnboundID.Commands
         public string RawTargetToken;
         public bool TargetWasFullWidthFallback;
         public bool RequiresConflictCheck;
+        public bool RequiresOwnNumericGive;
     }
 
     internal sealed class Rc8ParseResult
@@ -118,6 +128,60 @@ namespace UnboundID.Commands
             return baseToken.Length > 0 && IsAllAsciiDigits(baseToken) && ushort.TryParse(baseToken, NumberStyles.None, CultureInfo.InvariantCulture, out ignored);
         }
 
+        internal static bool IsDigitOrFullWidthDigit(char ch)
+        {
+            return (ch >= '0' && ch <= '9') || (ch >= '\uFF10' && ch <= '\uFF19');
+        }
+
+        internal static bool ContainsOnlyDigitShaped(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            for (int index = 0; index < text.Length; index++)
+            {
+                if (!IsDigitOrFullWidthDigit(text[index])) return false;
+            }
+            return true;
+        }
+
+        internal static bool TryParseNormalizedUshort(string token, out ushort value)
+        {
+            value = 0;
+            if (!ContainsOnlyDigitShaped(token)) return false;
+            string normalized = NormalizeFullWidth(token);
+            return ushort.TryParse(normalized, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+        }
+
+        internal static bool IsRawDigitNumericBase(string rawItemToken)
+        {
+            string baseToken = ExtractBaseToken(rawItemToken);
+            ushort ignored;
+            return baseToken.Length > 0 && ContainsOnlyDigitShaped(baseToken) && TryParseNormalizedUshort(baseToken, out ignored);
+        }
+
+        /// <summary>
+        /// Pure RC9 decision table for bare numeric /give handling. Does not touch store, assets or
+        /// game objects; callers perform readiness/target/preflight outside. ASCII bare 0/1 stays
+        /// PassThrough (vanilla); fullwidth-normalized bare 0 is silent zero; >=2 is a conflict
+        /// prompt; unique fullwidth bare is exact-give when target and unique record/asset are
+        /// available regardless of store health (source numbers/aliases are not needed).
+        /// </summary>
+        internal static Rc8OwnNumericDecision DecideOwnNumericGive(
+            bool requiresOwnNumericGive,
+            int candidateCount,
+            bool uniqueCandidateAvailable,
+            bool targetAvailable,
+            bool storeUnhealthy)
+        {
+            if (!requiresOwnNumericGive)
+            {
+                return candidateCount >= 2 ? Rc8OwnNumericDecision.ConflictPrompt : Rc8OwnNumericDecision.PassThrough;
+            }
+            if (candidateCount <= 0) return Rc8OwnNumericDecision.SilentZero;
+            if (candidateCount >= 2) return Rc8OwnNumericDecision.ConflictPrompt;
+            if (!targetAvailable || !uniqueCandidateAvailable) return Rc8OwnNumericDecision.Error;
+            return Rc8OwnNumericDecision.OwnUniqueExact;
+        }
+
         internal static bool TryNormalizeSelector(string raw, out string normalized)
         {
             normalized = null;
@@ -133,13 +197,13 @@ namespace UnboundID.Commands
             }
 
             string rawBase = raw.Substring(0, atIndex);
-            if (rawBase.Length == 0 || !IsAllAsciiDigits(rawBase))
+            if (rawBase.Length == 0 || !ContainsOnlyDigitShaped(rawBase))
             {
                 return false;
             }
 
             ushort ignored;
-            if (!ushort.TryParse(rawBase, NumberStyles.None, CultureInfo.InvariantCulture, out ignored))
+            if (!TryParseNormalizedUshort(rawBase, out ignored))
             {
                 return false;
             }
@@ -238,6 +302,7 @@ namespace UnboundID.Commands
                                 fallback.Parsed.HadFullWidth = true;
                                 fallback.Parsed.TargetWasFullWidthFallback = true;
                                 fallback.Parsed.RequiresConflictCheck = fallback.Parsed.IsBareNumeric;
+                                fallback.Parsed.RequiresOwnNumericGive = fallback.Parsed.IsBareNumeric && fallback.Parsed.HadFullWidth;
                                 return fallback;
                             }
                         }
@@ -300,15 +365,16 @@ namespace UnboundID.Commands
             if (atIndex > 0)
             {
                 string rawBase = itemToken.Substring(0, atIndex);
-                if (!IsAllAsciiDigits(rawBase))
+                if (!ContainsOnlyDigitShaped(rawBase))
                 {
                     // Names containing @ / full-width @ are never extension syntax.
                     return Rc8ParseResult.PassThrough(rawParameter);
                 }
 
                 ushort itemId;
-                if (!ushort.TryParse(rawBase, NumberStyles.None, CultureInfo.InvariantCulture, out itemId))
+                if (!TryParseNormalizedUshort(rawBase, out itemId))
                 {
+                    // Digit-shaped base outside ushort stays vanilla's own handling.
                     return Rc8ParseResult.PassThrough(rawParameter);
                 }
 
@@ -400,13 +466,13 @@ namespace UnboundID.Commands
                 hadFullWidth = true;
             }
 
-            if (numericItemToken.Length == 0 || !IsAllAsciiDigits(numericItemToken))
+            if (numericItemToken.Length == 0 || !ContainsOnlyDigitShaped(numericItemToken))
             {
                 return Rc8ParseResult.PassThrough(rawParameter);
             }
 
             ushort numericId;
-            if (!ushort.TryParse(numericItemToken, NumberStyles.None, CultureInfo.InvariantCulture, out numericId))
+            if (!TryParseNormalizedUshort(numericItemToken, out numericId))
             {
                 return Rc8ParseResult.PassThrough(rawParameter);
             }
@@ -435,6 +501,7 @@ namespace UnboundID.Commands
                 HadFullWidth = hadFullWidth,
                 IsBareNumeric = true,
                 RequiresConflictCheck = true,
+                RequiresOwnNumericGive = hadFullWidth,
                 TargetWasFullWidthFallback = fallback
             };
             return Rc8ParseResult.Give(rawParameter, bare);

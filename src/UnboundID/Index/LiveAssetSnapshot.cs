@@ -35,6 +35,43 @@ namespace UnboundID.Index
         private readonly Dictionary<Asset, IdentityRecord> assetToRecord;
         private readonly Dictionary<Guid, IReadOnlyList<IdentityRecord>> guidToRecords;
         private readonly HashSet<IdentityRecord> hiddenRecords;
+        // A response knows its target number but not the dialogue that declared it.
+        // Keep ownership tied to this generation, not to the last NPC a player visited.
+        private readonly Dictionary<object, string> dialogueSources =
+            new Dictionary<object, string>(ReferenceEqualityComparer<object>.Instance);
+
+        private void RememberElements(object[] elements, string source)
+        {
+            if (elements == null) return;
+            foreach (var element in elements)
+            {
+                if (element == null) continue;
+                // Public getters expose the backing arrays; the replacement list fields are internal.
+#pragma warning disable 612
+                if (element is DialogueElement line)
+                {
+                    RememberElements(line.conditions, source);
+                    RememberElements(line.rewards, source);
+                }
+                else if (element is VendorElement offer)
+                {
+                    RememberElements(offer.conditions, source);
+                    RememberElements(offer.rewards, source);
+                }
+#pragma warning restore 612
+                string previous;
+                dialogueSources[element] = dialogueSources.TryGetValue(element, out previous)
+                    && previous != source ? null : source;
+            }
+        }
+
+        internal bool TryGetDialogueSource(object element, out string source)
+        {
+            source = null;
+            return element != null && dialogueSources.TryGetValue(element, out source)
+                && !string.IsNullOrEmpty(source);
+        }
+
         private readonly object mappingInstance;
 
         internal object MappingInstance
@@ -62,6 +99,35 @@ namespace UnboundID.Index
             this.assetToRecord = assetToRecord;
             this.guidToRecords = guidToRecords;
             this.hiddenRecords = hiddenRecords;
+            foreach (var pair in recordToAsset)
+            {
+                string source = pair.Key.SourceKey;
+                if (pair.Value is IBlueprintOwner owner && owner.GetBlueprints() != null)
+                {
+                    foreach (var recipe in owner.GetBlueprints())
+                    {
+                        if (recipe == null) continue;
+                        RememberElements(recipe.supplies, source);
+                        RememberElements(recipe.outputs, source);
+                        if (recipe.TargetItem != null) RememberElements(new object[] { recipe.TargetItem }, source);
+                    }
+                }
+                if (pair.Value is DialogueAsset dialogue)
+                {
+                    RememberElements(dialogue.responses, source);
+                    RememberElements(dialogue.messages, source);
+                }
+                else if (pair.Value is QuestAsset quest)
+                {
+                    RememberElements(quest.conditions, source);
+                    RememberElements(quest.rewards, source);
+                }
+                else if (pair.Value is VendorAsset vendor)
+                {
+                    RememberElements(vendor.buying, source);
+                    RememberElements(vendor.selling, source);
+                }
+            }
             this.mappingInstance = mappingInstance;
         }
 

@@ -20,7 +20,7 @@ namespace UnboundID.Commands
 
     internal static class Rc8RuntimeSupport
     {
-        internal const string ReadyFailureText = "[无界ID] 物品索引尚未就绪，请稍后重试；本次未发放。";
+        internal const string ReadyFailureText = "物品索引尚未就绪，请稍后重试";
         internal const string CorruptedAlertText = "来源编号存储损坏，需管理员修复；@ 选择器已禁用";
 
         internal static Rc8ReadySnapshot AcquireReadySnapshot()
@@ -365,7 +365,7 @@ namespace UnboundID.Commands
 
         internal static void ReportReadyFailure(CSteamID executorID)
         {
-            SendSimple(executorID, ReadyFailureText);
+            ReportError(executorID, ReadyFailureText, null);
         }
 
         internal static void ReportError(CSteamID executorID, string reason, Rc8CandidateSet candidates)
@@ -379,13 +379,23 @@ namespace UnboundID.Commands
             catch (Exception exception)
             {
                 UnboundIDPlugin.SafeLogWarning("RC8 error render failed: " + exception.Message);
-                SendSimple(executorID, "[无界ID] " + (reason ?? "操作失败"));
+                try
+                {
+                    // Renderer exception fallback keeps the same sanitize->strip->empty->truncate
+                    // order and emits the footer phrase exactly once.
+                    SendSimple(executorID, Rc8ChatRenderer.RenderErrorFallbackText(reason));
+                }
+                catch (Exception fallbackException)
+                {
+                    UnboundIDPlugin.SafeLogWarning("RC8 error fallback failed: " + fallbackException.Message);
+                    SendSimple(executorID, "[无界ID] 操作失败；本次未发放。");
+                }
             }
         }
 
         internal static void ReportStoreCorrupted(CSteamID executorID)
         {
-            ReportError(executorID, CorruptedAlertText + "；本次未发放。", null);
+            ReportError(executorID, CorruptedAlertText, null);
         }
 
         private static bool ReadAssetsIsLoading()

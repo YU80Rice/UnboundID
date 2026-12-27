@@ -25,6 +25,8 @@ namespace UnboundID.Commands
         internal const int ItemNameLimit = 56;
         internal const int SourceNameLimit = 24;
         internal const int AliasLimit = 24;
+        internal const string StoreUnavailableReason = "来源编号存储损坏";
+        internal const string StoreWarningText = "来源编号存储损坏，需管理员修复；@ 选择器已禁用";
 
         private const string ColorHeader = "#FFD37A";
         private const string ColorName = "#FFFFFF";
@@ -68,7 +70,7 @@ namespace UnboundID.Commands
                 headerLines.Add("来源编号存储损坏，需管理员修复；@ 选择器已禁用");
             }
 
-            List<List<string>> blocks = BuildCandidateBlocks(candidateSet, true, rich);
+            List<List<string>> blocks = BuildCandidateBlocks(candidateSet, true, true, false, rich);
             string footer = "本次未发放。";
             if (candidateSet.HasCurrentMapStar) footer += "★ 表示当前地图来源";
             List<string> firstPage = new List<string>();
@@ -93,6 +95,10 @@ namespace UnboundID.Commands
         {
             Rc8CandidateSet candidateSet = set ?? new Rc8CandidateSet();
             bool unhealthyStore = storeCorrupted || !storeHealthy;
+            // Minor-4: the independent unhealthy gate is combined with the set flags for the
+            // warning/builder; the builder itself also ORs the set flags so no view state or
+            // caller omission can leak selection codes/commands.
+            bool storeGate = unhealthyStore || candidateSet.StoreCorrupted || !candidateSet.StoreHealthy;
             List<string> headerLines = new List<string>();
             if (candidateSet.Count == 0)
             {
@@ -102,37 +108,18 @@ namespace UnboundID.Commands
             {
                 headerLines.Add("[无界ID] 编号 " + id.ToString(CultureInfo.InvariantCulture) + " 对应 " + candidateSet.Count.ToString(CultureInfo.InvariantCulture) + " 个物品（仅查询，未发放）：");
             }
-            if (unhealthyStore)
+            if (storeGate)
             {
-                headerLines.Add("来源编号存储损坏，需管理员修复；@ 选择器已禁用");
+                headerLines.Add(StoreWarningText);
             }
 
-            List<List<string>> blocks = new List<List<string>>();
-            for (int index = 0; index < candidateSet.Candidates.Count; index++)
-            {
-                Rc8CandidateView view = candidateSet.Candidates[index];
-                if (view == null) continue;
-                List<string> block = new List<string>();
-                string line = (view.Star ? "★ " : "  ") + SanitizeItemName(view.DisplayName) + " | " + SanitizeSourceName(view.SourceDisplayName);
-                string selection = null;
-                if (!unhealthyStore && view.SourceNumberAvailable && view.SourceRegistryHealthy && !string.IsNullOrEmpty(view.SelectionCode))
-                {
-                    selection = view.SelectionCode;
-                }
-                if (!string.IsNullOrEmpty(selection)) line += " [" + selection + "]";
-                else if (unhealthyStore) line += "（来源号不可用）";
-                if (!view.IsGiveable && !string.IsNullOrEmpty(view.UnavailableReason))
-                {
-                    line += "（不可得：" + SanitizeForInline(view.UnavailableReason, 40) + "）";
-                }
-                block.Add(Colorize(line, view.Star ? ColorHeader : ColorName, rich));
-                blocks.Add(block);
-            }
+            List<List<string>> blocks = BuildCandidateBlocks(candidateSet, true, true, unhealthyStore, rich);
+            string queryFooter = (candidateSet.Count > 0 && candidateSet.HasCurrentMapStar) ? "★ 表示当前地图来源" : string.Empty;
             return BuildPages(
                 headerLines,
                 delegate(int page, int total) { return "[无界ID] 编号 " + id.ToString(CultureInfo.InvariantCulture) + " 查询（续 " + page.ToString(CultureInfo.InvariantCulture) + "/" + total.ToString(CultureInfo.InvariantCulture) + " 页）："; },
                 blocks,
-                string.Empty,
+                queryFooter,
                 rich,
                 ColorHeader,
                 ColorNote);
@@ -206,22 +193,111 @@ namespace UnboundID.Commands
                 ColorNote);
         }
 
+        private static bool IsNoGiveSeparator(char ch)
+        {
+            return ch == '；' || ch == ';' || ch == '，' || ch == ',' || ch == '。' || char.IsWhiteSpace(ch);
+        }
+
+        /// <summary>
+        /// Removes every “本次未发放” occurrence together with adjacent separators (both sides),
+        /// collapses redundant separators/whitespace, and trims edges. Callers sanitize first so
+        /// zero-width/format-separated phrases are already reassembled.
+        /// </summary>
+        internal static string StripNoGivePhrase(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return value ?? string.Empty;
+            const string phrase = "本次未发放";
+            StringBuilder buffer = new StringBuilder(value);
+            int searchIndex = 0;
+            while (searchIndex < buffer.Length)
+            {
+                string current = buffer.ToString();
+                int found = current.IndexOf(phrase, searchIndex, StringComparison.Ordinal);
+                if (found < 0) break;
+                int start = found;
+                while (start > 0 && IsNoGiveSeparator(current[start - 1])) start--;
+                int end = found + phrase.Length;
+                while (end < current.Length && IsNoGiveSeparator(current[end])) end++;
+                buffer.Remove(start, end - start);
+                searchIndex = Math.Max(0, start - 1);
+            }
+
+            StringBuilder collapsed = new StringBuilder();
+            bool lastSpace = false;
+            bool lastSeparator = false;
+            string remaining = buffer.ToString();
+            for (int index = 0; index < remaining.Length; index++)
+            {
+                char ch = remaining[index];
+                if (char.IsWhiteSpace(ch))
+                {
+                    if (collapsed.Length > 0 && !lastSpace && !lastSeparator)
+                    {
+                        collapsed.Append(' ');
+                        lastSpace = true;
+                    }
+                    continue;
+                }
+                if (IsNoGiveSeparator(ch))
+                {
+                    if (collapsed.Length == 0 || lastSeparator) continue;
+                    collapsed.Append(ch);
+                    lastSeparator = true;
+                    lastSpace = false;
+                    continue;
+                }
+                collapsed.Append(ch);
+                lastSpace = false;
+                lastSeparator = false;
+            }
+            string result = collapsed.ToString().Trim();
+            while (result.Length > 0 && IsNoGiveSeparator(result[result.Length - 1]))
+            {
+                result = result.Substring(0, result.Length - 1);
+            }
+            while (result.Length > 0 && IsNoGiveSeparator(result[0]))
+            {
+                result = result.Substring(1);
+            }
+            return result.Trim();
+        }
+
+        /// <summary>
+        /// Cleans an error reason in the mandated order: sanitize without truncation -> strip all
+        /// “本次未发放” and adjacent separators -> fallback when empty -> final sanitize+truncate 160.
+        /// Sanitizing first ensures phrases split by zero-width/bidi/format chars are reassembled and
+        /// then stripped, never left in the header.
+        /// </summary>
+        internal static string CleanErrorReason(string reason)
+        {
+            string sanitized = SanitizeForInline(reason ?? "操作失败", int.MaxValue);
+            string stripped = StripNoGivePhrase(sanitized);
+            if (string.IsNullOrEmpty(stripped) || stripped.Trim().Length == 0) stripped = "操作失败";
+            return SanitizeForInline(stripped, 160);
+        }
+
+        internal static string RenderErrorFallbackText(string reason)
+        {
+            return "[无界ID] " + CleanErrorReason(reason) + "；本次未发放。";
+        }
+
         internal static Rc8RenderedMessage RenderError(string reason, Rc8CandidateSet optionalCandidates, bool rich)
         {
-            string safeReason = SanitizeForInline(reason ?? "操作失败", 160);
+            string safeReason = CleanErrorReason(reason);
             Rc8CandidateSet candidateSet = optionalCandidates;
             List<string> headerLines = new List<string>();
             headerLines.Add("[无界ID] " + safeReason);
             bool hasCandidates = candidateSet != null && candidateSet.Count > 0;
-            if (candidateSet != null && (candidateSet.StoreCorrupted || !candidateSet.StoreHealthy))
+            bool storeGate = candidateSet != null && (candidateSet.StoreCorrupted || !candidateSet.StoreHealthy);
+            if (storeGate)
             {
-                headerLines.Add("来源编号存储损坏，需管理员修复；@ 选择器已禁用");
+                headerLines.Add(StoreWarningText);
             }
-            List<List<string>> blocks = hasCandidates ? BuildCandidateBlocks(candidateSet, true, rich) : new List<List<string>>();
-            string footer = safeReason.IndexOf("本次未发放", StringComparison.Ordinal) >= 0 ? string.Empty : "本次未发放。";
+            List<List<string>> blocks = hasCandidates ? BuildCandidateBlocks(candidateSet, true, true, false, rich) : new List<List<string>>();
+            string footer = "本次未发放。";
             if (hasCandidates && candidateSet.HasCurrentMapStar)
             {
-                footer = (footer.Length > 0 ? footer : "本次未发放。") + "★ 表示当前地图来源";
+                footer += "★ 表示当前地图来源";
             }
             ushort id = candidateSet == null ? (ushort)0 : candidateSet.Id;
             Rc8RenderedMessage errorMessage = BuildPages(
@@ -424,28 +500,37 @@ namespace UnboundID.Commands
             return count;
         }
 
-        private static List<List<string>> BuildCandidateBlocks(Rc8CandidateSet set, bool includeCommands, bool rich)
+        internal static List<List<string>> BuildCandidateBlocks(Rc8CandidateSet set, bool includeCommands, bool includeSelectionCodes, bool suppressStoreSelectors, bool rich)
         {
+            Rc8CandidateSet candidateSet = set ?? new Rc8CandidateSet();
+            bool suppress = suppressStoreSelectors || candidateSet.StoreCorrupted || !candidateSet.StoreHealthy;
             List<List<string>> blocks = new List<List<string>>();
-            for (int index = 0; index < set.Candidates.Count; index++)
+            for (int index = 0; index < candidateSet.Candidates.Count; index++)
             {
-                Rc8CandidateView view = set.Candidates[index];
+                Rc8CandidateView view = candidateSet.Candidates[index];
                 if (view == null) continue;
                 List<string> block = new List<string>();
                 string nameLine = (view.Star ? "★ " : "  ") + SanitizeItemName(view.DisplayName) + " | " + SanitizeSourceName(view.SourceDisplayName);
-                if (view.SameSourceMulti && !string.IsNullOrEmpty(view.SelectionCode))
+                bool showSelection = includeSelectionCodes && !suppress && view.SameSourceMulti
+                    && view.SourceNumberAvailable && view.SourceRegistryHealthy && !string.IsNullOrEmpty(view.SelectionCode);
+                if (showSelection)
                 {
                     nameLine += " [" + view.SelectionCode + "]";
                 }
                 block.Add(Colorize(nameLine, view.Star ? ColorHeader : ColorName, rich));
 
-                if (includeCommands && view.IsGiveable && !string.IsNullOrEmpty(view.SelectorCommand))
+                bool showCommand = includeCommands && !suppress && view.IsGiveable && !string.IsNullOrEmpty(view.SelectorCommand);
+                if (showCommand)
                 {
                     block.Add(Colorize("    " + view.SelectorCommand, ColorCommand, rich));
                 }
                 else if (!view.IsGiveable && !string.IsNullOrEmpty(view.UnavailableReason))
                 {
                     block.Add(Colorize("  原因：" + SanitizeForInline(view.UnavailableReason, 40), ColorNote, rich));
+                }
+                else if (suppress && view.IsGiveable)
+                {
+                    block.Add(Colorize("  原因：" + StoreUnavailableReason, ColorNote, rich));
                 }
                 blocks.Add(block);
             }

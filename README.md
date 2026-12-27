@@ -2,7 +2,7 @@
 
 **同一个 ID，两件都能拿。** 为 Unturned 的创意工坊物品解决数字编号冲突。
 
-[下载 RC8 单人预发布版](https://github.com/YU80Rice/UnboundID/releases/tag/26.12.24-RC8) · [English](#english) · [从源码构建](#build)
+[下载 RC9 正式版](https://github.com/YU80Rice/UnboundID/releases/tag/26.12.27-RC9) · [观看演示](https://github.com/YU80Rice/UnboundID/releases/download/26.12.27-RC9/UnboundID-RC9.mp4) · [English](#english) · [从源码构建](#build)
 
 ## 地图自然刷新：不用输入指令
 
@@ -30,28 +30,35 @@ UnboundID 会在地图首次生成地面物品和后续补刷时，结合当前�
 2. 从 Releases 下载 **UnboundID.zip**，不是 GitHub 自动生成的 Source code。解压到游戏根目录，确认只有一份 `BepInEx/plugins/UnboundID.dll`。
 3. 载入所需创意工坊内容。演示指令需要在单人地图启用作弊。插件不包含地图、游戏文件或加载器。
 
+4. 联机时，专服和所有客户端均安装同一版插件。按服务器提示选择来源，使用指令需要相应权限。配置好服务器所需的地图和资源包。用没有启用 BattlEye 的模组环境测试。
+
 ## 指令速查
 
 | 输入 | 作用 |
 | --- | --- |
 | `/give 59878` | 有多个候选时列出来源和可照抄的指令 |
-| `/give 59878@3` | 领取本机来源 3 的一件物品 |
-| `/give 59878@4/2` | 领取本机来源 4 的两件物品 |
+| `/give 59878@3` | 领取当前环境来源 3 的一件物品 |
+| `/give 59878@4/2` | 领取当前环境来源 4 的两件物品 |
 | `/id 59878` | 只看候选，不发放 |
-| `/id` | 查看本机来源编号表 |
+| `/id` | 查看当前环境来源编号表 |
 
 **不用记编号。** 示例中的 @3 和 @4 只代表本次环境，按你自己聊天栏里的提示输入。★ 表示当前地图来源。没有冲突的普通数字指令保留原有行为。
 
 来源选择器也接受简称、完整工坊 ID 和原版标记 `@0`。同一来源还有多个候选时，按提示使用形如 `@3.2` 的选择码。
 来源表 `BepInEx/UnboundID/source-numbers.dat` 由插件维护，请勿手改。自定义简称可在同目录的 `source-aliases.txt` 中每行填写一条 `别名=来源键`。
 
-## 验证范围
+## RC9 改动
+- 合成配方、NPC 任务交付与奖励、商人买卖和对话目标按来源区分同号对象。
+- 连接专服时，客户端按游戏为本次连接选定的工坊内容核对冲突表，额外订阅不再一并参与比对。保留双方一致性校验。
 
-RC8 是单人预发布版。在中国南方单人游戏中验证了真实聊天框提示、按来源领取、物品共存和来源悬浮提示。多人联机、专用服务器、跨客户端权限隔离和超长候选列表不在本次实机结论内。长来源名称可能被截断。反馈问题时请附地图、模组、指令、预期和实际结果，先移除日志中的私人信息。
+## 本版实测范围
+Unturned 3.26.3.17，Steam 客户端连接同机原生 U3DS 局域网服，中国南方、中国资源包、Arid、Escalation。客户端保留了额外订阅。用真实聊天框输入 /give 51006，收到两条候选，未直接发放；分别领取后拆箱得到 4 瓶酒精、5 份卫生贴、5 盒肥皂和 5 卷卫生纸，白线轴仍在。再领取 51102 战术上衣，退出重连后穿戴和物资均保留。
+
+只验证了一个客户端连接专服。多人同时在线、P2P、公网、任务交付和商人交易未在本轮专服复测。部分制作规划界面未覆盖；日志提示有地面物品同步补丁未匹配，本轮未核验多人间丢弃与拾取。视频开头为标注版本的单人对比，后半段为本版专服实录。
 
 ## English
 
-UnboundID distinguishes Unturned Workshop items that share a numeric ID. This **single-player preview** was tested on the 中国南方 map. Multiplayer and dedicated servers are not validated for this release.
+UnboundID distinguishes Unturned Workshop items that share a numeric ID. RC9 adds source-aware crafting, NPC interactions and trading. Install the same build on the server and clients. We verified one Steam client on local U3DS (中国南方): source selection, crafting, equipment and reconnect. Concurrent clients, P2P, public servers, quests and trading were not tested in this session.
 
 **Natural spawns work without commands.** For initial ground loot and respawns, UnboundID uses the map, spawn table and mod dependencies to resolve shared IDs when the source is identifiable. Sharing an ID does not add either item to a loot table. The 59878 example demonstrates manual spawning.
 
@@ -69,7 +76,7 @@ dotnet build src/UnboundID -c Release -p:UnturnedDir="D:/Steam/steamapps/common/
 
 输出 / Output: `src/UnboundID/bin/Release/UnboundID.dll`.
 
-For binary comparison with RC8, append `-p:SourceRevisionId=cea6f6c2169cb91f698af07c65ad50a2f0051953` to restore the original build metadata. This is the private development baseline recorded in the DLL, not a public commit. The verification build used SDK 10.0.400-preview.0.26322.102 and the same local dependencies.
+For binary comparison with RC9, append `-p:SourceRevisionId=cea6f6c2169cb91f698af07c65ad50a2f0051953` to restore the original build metadata. This is the private development baseline recorded in the DLL, not a public commit. The verification build used SDK 10.0.400-preview.0.26322.102 and the same local dependencies.
 
 ## License
 

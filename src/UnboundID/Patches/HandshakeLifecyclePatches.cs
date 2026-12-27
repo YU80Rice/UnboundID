@@ -7,6 +7,21 @@ using UnboundID.Index;
 
 namespace UnboundID.Patches
 {
+    // Scope only the remote client to the installed packs selected by the game.
+    // The server retains its full table and compares the same digest as before.
+    [HarmonyPatch(typeof(Assets), "ApplyServerAssetMapping")]
+    internal static class WorkshopSessionScopePatch
+    {
+        [HarmonyPostfix]
+        internal static void Postfix(System.Collections.Generic.List<Steamworks.PublishedFileId_t> __1)
+        {
+            if (Provider.isServer || !Provider.isConnected || __1 == null || __1.Count == 0) return;
+            var sources = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+            foreach (var id in __1)
+                sources.Add("workshop:" + id.m_PublishedFileId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            HandshakeSession.SetConnectionSources(sources);
+        }
+    }
     /// <summary>
     /// Clears this connection's negotiation state at the one point where a connection actually ends.
     ///

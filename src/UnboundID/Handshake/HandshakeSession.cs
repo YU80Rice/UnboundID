@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using UnboundID.Identity;
 
 namespace UnboundID.Handshake
 {
@@ -288,7 +290,7 @@ namespace UnboundID.Handshake
                     return localTable;
                 }
 
-                HandshakeSessionTable built = HandshakeSessionTable.Build(index);
+                HandshakeSessionTable built = HandshakeSessionTable.Build(connectionSources == null ? index : ForWorkshopSet(index, connectionSources));
                 if (localTable != null && agreed && !ReferenceEquals(localTable, built))
                 {
                     // The peer agreed to numbering we can no longer reproduce. Stop carrying identities,
@@ -592,9 +594,7 @@ namespace UnboundID.Handshake
         /// (<c>Provider.disconnect</c>), so the next connection starts from "not agreed" instead of
         /// inheriting an agreement whose numbering belongs to the previous server.
         ///
-        /// The local table is NOT touched: it is a derived view of this machine's installed assets, not a
-        /// property of the connection, and throwing it away would make the next handshake rebuild a table
-        /// that cannot differ from the one already frozen.
+        /// Discard a server-specific view; never reuse it for a different server.
         /// </summary>
         internal static void ResetConnectionStateForDisconnect()
         {
@@ -604,8 +604,42 @@ namespace UnboundID.Handshake
                 stale = false;
                 agreedDigestText = string.Empty;
                 agreedGeneration = -1;
+                if (connectionSources != null)
+                {
+                    localTable = null;
+                    frozenGeneration = -1;
+                    connectionSources = null;
+                }
                 System.Threading.Interlocked.Increment(ref totalConnectionStateResets);
             }
+        }
+
+        private static HashSet<string> connectionSources;
+
+        // Called only for remote clients, with the list the game actually uses
+        // for Assets.ApplyServerAssetMapping. Never alter the public catalog.
+        internal static void SetConnectionSources(HashSet<string> sources)
+        {
+            lock (Sync)
+            {
+                if (agreed)
+                {
+                    stale = true;
+                    return;
+                }
+                connectionSources = sources;
+                localTable = null;
+                frozenGeneration = -1;
+            }
+        }
+        internal static Index.IdentityIndex ForWorkshopSet(Index.IdentityIndex index, HashSet<string> sources)
+        {
+            var keep = new List<IdentityRecord>(index.AssetCount);
+            foreach (var pair in index.EntriesInOrder())
+                foreach (var record in pair.Value)
+                    if (record.SourceKey == null || !record.SourceKey.StartsWith("workshop:", StringComparison.Ordinal)
+                        || sources.Contains(record.SourceKey)) keep.Add(record);
+            return keep.Count == index.AssetCount ? index : Index.IdentityIndex.Build(keep);
         }
 
         internal static void MarkStaleForTesting()
@@ -1099,6 +1133,7 @@ namespace UnboundID.Handshake
                 // entirely, the second must advertise a real digest. Storing Empty here would silently
                 // collapse the two and make a plugin-less peer look identical to a clean install.
                 localTable = null;
+                connectionSources = null;
                 agreed = false;
                 stale = false;
                 agreedDigestText = string.Empty;
